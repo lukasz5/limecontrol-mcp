@@ -1,0 +1,22 @@
+name: CI
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: shivammathur/setup-php@v2
+        with: {php-version: '8.3', coverage: none}
+      - name: PHP syntax
+        run: find LimeControlMcp tests -name '*.php' -print0 | xargs -0 -n1 php -l
+      - name: Protocol, privacy rules, statistics and translations
+        run: php tests/unit.php
+      - name: Installable ZIP
+        run: python3 scripts/package.py
+      - uses: actions/upload-artifact@v4
+        with: {name: package, path: dist, if-no-files-found: error}
