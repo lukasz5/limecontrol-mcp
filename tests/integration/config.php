@@ -19,5 +19,5 @@ return [
         ],
         'urlManager' => ['urlFormat' => 'path', 'rules' => [], 'showScriptName' => true],
     ],
-    'config' => ['debug' => 0, 'debugsql' => 0, 'RPCInterface' => 'json'],
+    'config' => ['debug' => 0, 'debugsql' => 0, 'RPCInterface' => 'json', 'updatable' => false],
 ];

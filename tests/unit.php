@@ -1,7 +1,7 @@
 <?php
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Protocol, privacy rules, statistics and translations without LimeSurvey.
-foreach (['Protocol', 'Fields', 'Stats'] as $file) {
+foreach (['Protocol', 'Fields', 'Stats', 'Drafts'] as $file) {
     require __DIR__ . '/../LimeControlMcp/src/' . $file . '.php';
 }
 $checks = 0;
@@ -101,6 +101,43 @@ $stats = LcmcpStats::summary('number', [['10', 1], ['2.0000', 2], ['4', 1], ['ab
 same([4.5, 3.0, 3.7859, 2.0, 10.0, 1], [$stats['mean'], $stats['median'], $stats['standard_deviation'], $stats['minimum'], $stats['maximum'], $stats['not_numeric']], 'numbers');
 same(['answered' => null, 'suppressed' => 'fewer than 5 answers'], LcmcpStats::summary('number', [['10', 4]], [], 5), 'suppressed');
 same(['answered' => 2, 'empty' => 0, 'not_shown' => 0], LcmcpStats::summary('text', [['x', 2]], [], 5), 'text count');
+// Drafts: what a model may store
+function refused(callable $call, $label)
+{
+    try {
+        $call();
+        same('refused', 'accepted', $label);
+    } catch (LcmcpToolError $error) {
+        same(true, $error->getMessage() !== '', $label);
+    }
+}
+same('a &lt;script&gt; &amp; "b"<br />c', LcmcpDrafts::text(" a <script> & \"b\"\r\nc ", 'text', 100), 'markup is escaped');
+same('Ala & kot', LcmcpDrafts::title(' Ala & kot ', 'title'), 'title');
+foreach (['{TOKEN:EMAIL}', "{'<b>'}", "a\x00b", "\xff", str_repeat('x', 11), 5, null, ['a']] as $i => $bad) {
+    refused(static function () use ($bad) { LcmcpDrafts::text($bad, 'text', 10); }, "text $i");
+}
+foreach (['', '  ', 'a <b>', "a\nb", '&lt;b&gt;', '{SID}', str_repeat('x', 201)] as $i => $bad) {
+    refused(static function () use ($bad) { LcmcpDrafts::title($bad, 'title'); }, "title $i");
+}
+same([['A1', 'Yes'], ['A2', 'No']], LcmcpDrafts::items([['code' => 'A1', 'text' => 'Yes'], ['code' => 'A2', 'text' => 'No']], 'answer_options', 5), 'items');
+foreach ([[], 'x', ['a' => ['code' => 'A', 'text' => 'x']], [['code' => 'A']], [['code' => 'A', 'text' => 'x'], ['code' => 'a', 'text' => 'y']], [['code' => 'TOOLONG', 'text' => 'x']],
+    [['code' => 'A"', 'text' => 'x']], [['code' => 'A', 'text' => 'x', 'z' => 1]], array_fill(0, 101, ['code' => 'A', 'text' => 'x'])] as $i => $bad) {
+    refused(static function () use ($bad) { LcmcpDrafts::items($bad, 'answer_options', 5); }, "items $i");
+}
+foreach (['other', 'time', 'SQ1comment'] as $bad) {
+    refused(static function () use ($bad) { LcmcpDrafts::items([['code' => $bad, 'text' => 'x']], 'subquestions', 20); }, "reserved $bad");
+}
+foreach (['' => true, 'a<br />b' => true, '<p>a</p>' => true, '<b>a</b>' => false, '<p class="x">a</p>' => false, '{NAME}' => false, '<img src="x">' => false] as $stored => $ok) {
+    same($ok, LcmcpDrafts::replaceable($stored), "replaceable $stored");
+}
+same('Q1.NAOK == "A1" or Q1.NAOK == "-oth-"', LcmcpDrafts::relevance('Q1', ['A1', '-oth-']), 'relevance');
+foreach (['1' => true, '' => true, 'Q1.NAOK == "A1" or Q1.NAOK == "-oth-"' => true, '((Q1.NAOK == "A1"))' => false, 'Q1.NAOK > 3' => false] as $stored => $ok) {
+    same($ok, (bool)LcmcpDrafts::ownRelevance($stored), "own condition $stored");
+}
+foreach (LcmcpDrafts::definitions() as [$name, , , $properties, $required]) {
+    same([true, []], [method_exists('LcmcpDrafts', lcfirst(str_replace('_', '', ucwords($name, '_')))), array_diff($required, array_keys($properties))], "definition $name");
+    same(false, (bool)preg_match('/activate|delete|remove|send|participant/', $name), "harmless name $name");
+}
 // Translations
 $english = require __DIR__ . '/../LimeControlMcp/i18n/en.php';
 foreach (['pl', 'de'] as $language) {

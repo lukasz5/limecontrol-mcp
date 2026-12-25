@@ -16,6 +16,7 @@ import os
 import re
 import secrets
 import shutil
+import signal
 import socket
 import subprocess
 import sys
@@ -23,6 +24,7 @@ import tempfile
 import time
 import urllib.error
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import survey
@@ -96,6 +98,12 @@ class Mcp:
         result = self.call(tool, **arguments)
         assert result.get("isError") is False, result
         return result["structuredContent"]
+
+
+def import_one(base):
+    def rpc(method, *params):
+        return post(base + "/index.php/admin/remotecontrol", {"method": method, "params": params, "id": 1})[1]["result"]
+    return rpc("import_survey", rpc("get_session_key", ADMIN, PASSWORD), base64.b64encode(survey.lss(471220, "Old")).decode(), "lss")
 
 
 def check(base, env):
@@ -214,11 +222,129 @@ def check(base, env):
     assert top.data("list_surveys")["surveys"] == [], "A token reaches a new survey with a reused number"
 
 
+def check_drafts(base, env):
+    def rpc(method, *params):
+        status, body, _ = post(base + "/index.php/admin/remotecontrol", {"method": method, "params": params, "id": 1})
+        assert status == 200 and not body.get("error"), (method, body)
+        return body["result"]
+    key = rpc("get_session_key", ADMIN, PASSWORD)
+    formatted = rpc("import_survey", key, base64.b64encode(survey.lss(471210, "Formatted survey")).decode(), "lss")
+    foreign = rpc("import_survey", key, base64.b64encode(survey.lss(471211, "Foreign survey")).decode(), "lss")
+    made = panel(base, "create", env, {"tokens": [dict(name="writer", level=2, surveys=[formatted], minimum=1, drafts=True), dict(name="writer 2", level=1, surveys=[], minimum=1, drafts=True),
+                                                  dict(name="reader", level=4, surveys=[formatted], minimum=1)]})
+    writer, other, reader = (Mcp(made["endpoint"], made[n]) for n in ("writer", "writer 2", "reader"))
+    listing = {"jsonrpc": "2.0", "id": 1, "method": "tools/list"}
+    tools = {n: {t["name"]: t for t in post(c.url, listing, c.auth)[1]["result"]["tools"]} for n, c in (("writer", writer), ("reader", reader))}
+    assert len(tools["writer"]) == 10 and len(tools["reader"]) == 5, tools
+    assert not tools["writer"]["create_survey"]["annotations"]["readOnlyHint"] and tools["writer"]["update_question"]["annotations"]["destructiveHint"]
+    assert reader.call("create_survey", title="x", language="en")["code"] == -32602
+
+    def refused(client, tool, **arguments):
+        result = client.call(tool, **arguments)
+        assert result.get("isError") is True, (tool, arguments, result)
+        return result["content"][0]["text"]
+
+    # A complete draft
+    for bad in (dict(title="x"), dict(title="x", language="xx"), dict(title="<b>x</b>", language="en"), dict(title="x", language="en", welcome_text="{SID}"), dict(title="x", language="en", active="Y")):
+        refused(writer, "create_survey", **bad)
+    sid = writer.data("create_survey", title="Lunch & learn", language="en", description="Short", welcome_text="Hello <script>alert(1)</script>\nWelcome", end_text="Thanks")["survey_id"]
+    group = writer.data("add_group", survey_id=sid, name="About you", description="First page")["group_id"]
+    second = writer.data("add_group", survey_id=sid, name="Details")["group_id"]
+    options = [dict(code="A1", text="Warsaw"), dict(code="A2", text="Berlin <b>")]
+    rows = [dict(code="S1", text="Price"), dict(code="S2", text="Quality")]
+    plan = [("CITY", "list_radio", dict(answer_options=options, has_other_option=True, mandatory=True, help="Pick one")), ("DROP", "list_dropdown", dict(answer_options=options)),
+            ("WHY", "list_with_comment", dict(answer_options=options)), ("TOOLS", "multiple_choice", dict(subquestions=rows, has_other_option=True)), ("AGAIN", "yes_no", {}),
+            ("FIVE", "five_point_choice", {}), ("NOTE", "short_text", {}), ("LONG", "long_text", {}), ("PARTS", "multiple_short_text", dict(subquestions=rows)), ("AGE", "numerical", {}),
+            ("SUMS", "multiple_numerical", dict(subquestions=rows)), ("BORN", "date", {}), ("RANK", "ranking", dict(answer_options=options)), ("RATE", "array", dict(answer_options=options, subquestions=rows)),
+            ("RATE5", "array_five_point", dict(subquestions=rows)), ("RATE10", "array_ten_point", dict(subquestions=rows)), ("RATEYN", "array_yes_no_uncertain", dict(subquestions=rows)), ("INFO", "text_display", {})]
+    assert {p[1] for p in plan} == set(tools["writer"]["add_question"]["inputSchema"]["properties"]["type"]["enum"])
+    for code, kind, extra in plan:
+        writer.data("add_question", survey_id=sid, group_id=group, code=code, type=kind, text="Question " + code, **extra)
+    writer.data("add_question", survey_id=sid, group_id=second, code="C1", type="short_text", text="Why Berlin?", show_if=dict(question_code="CITY", equals=["A2", "-oth-"]))
+    writer.data("add_question", survey_id=sid, group_id=second, code="C2", type="short_text", text="Why price?", show_if=dict(question_code="TOOLS", subquestion_code="S1"))
+    writer.data("add_question", survey_id=sid, group_id=second, code="C3", type="short_text", text="Why not?", show_if=dict(question_code="AGAIN", equals=["N"]))
+    ask = dict(survey_id=sid, group_id=group, type="short_text", text="x")
+    for bad in (dict(code="CITY"), dict(code="1A"), dict(code="A-B"), dict(code="SID"), dict(code="Z1", type="list_radio"), dict(code="Z1", answer_options=options), dict(code="Z1", type="file_upload"),
+                dict(code="Z1", group_id=1), dict(code="Z1", text="{TOKEN}"), dict(code="Z1", mandatory="yes"), dict(code="Z1", has_other_option=True), dict(code="Z1", relevance="1"),
+                dict(code="Z1", show_if=dict(question_code="C1", equals=["x"])), dict(code="Z1", show_if=dict(question_code="CITY", equals=["NOPE"])), dict(code="Z1", show_if=dict(question_code="AGE", equals=["1"])),
+                dict(code="Z1", show_if=dict(question_code="CITY", equals=['A1" or 1 == "1'])), dict(code="Z1", show_if=dict(question_code="TOOLS", equals=["Y"]))):
+        refused(writer, "add_question", **{**ask, **bad})
+    # A refused question leaves nothing behind, also when a later step refuses it.
+    refused(writer, "add_question", **{**ask, "code": "HALF", "type": "ranking", "answer_options": [dict(code="A1", text="x"), dict(code="A1", text="y")]})
+    structure = writer.data("get_survey", survey_id=sid)
+    assert structure["title"] == "Lunch & learn" and structure["active"] is False and [g["group_id"] for g in structure["groups"]] == [group, second], structure
+    questions = {q["code"]: q for g in structure["groups"] for q in g["questions"]}
+    assert list(questions) == [p[0] for p in plan] + ["C1", "C2", "C3"] and {q["code"]: q["type"] for q in structure["groups"][0]["questions"]} == {p[0]: p[1] for p in plan}, questions
+    assert questions["CITY"]["answer_options"][1] == dict(code="A2", text="Berlin <b>") and questions["CITY"]["mandatory"] and questions["CITY"]["has_other_option"], questions["CITY"]
+    assert questions["C1"]["condition"] == 'CITY.NAOK == "A2" or CITY.NAOK == "-oth-"' and questions["C2"]["condition"] == 'TOOLS_S1.NAOK == "Y"', questions
+    raw = rpc("get_language_properties", key, sid, ["surveyls_welcometext"], "en")["surveyls_welcometext"]
+    assert "<script" not in raw and "&lt;script" in raw and "<br" in raw, raw
+    owner = rpc("get_survey_properties", key, sid, ["owner_id", "active", "adminemail"])
+    assert (str(owner["owner_id"]), owner["active"], owner["adminemail"]) == ("1", "N", "admin@example.invalid"), owner
+
+    # The same settings as a survey that LimeSurvey creates itself
+    native = rpc("add_survey", key, 471230, "Native", "en", "G")
+    skip = {"sid", "template", "datecreated", "lastmodified", "owner_id"}
+    ours, theirs = ({k: v for k, v in rpc("get_survey_properties", key, s).items() if k not in skip} for s in (sid, native))
+    assert len(ours) > 30 and ours == theirs, {k: (ours.get(k), theirs.get(k)) for k in ours if ours.get(k) != theirs.get(k)}
+
+    # Changes
+    writer.data("update_survey", survey_id=sid, title="Lunch survey", end_text="Bye")
+    writer.data("update_group", survey_id=sid, group_id=second, name="More")
+    writer.data("update_question", survey_id=sid, code="CITY", text="Where?", mandatory=False, answer_options=[dict(code="A2", text="Munich"), dict(code="A3", text="Paris")])
+    writer.data("update_question", survey_id=sid, code="RANK", answer_options=[dict(code="A3", text="Paris")])
+    writer.data("update_question", survey_id=sid, code="TOOLS", subquestions=[dict(code="S3", text="Time")])
+    writer.data("update_question", survey_id=sid, code="C1", show_if=dict(question_code="CITY", equals=["A3"]))
+    for bad in (dict(code="CITY"), dict(code="NOPE", text="x"), dict(code="AGE", answer_options=options), dict(code="CITY", type="date"), dict(code="CITY", text="x", language="de"),
+                dict(code="CITY", show_if=dict(question_code="C1", equals=["x"]))):
+        refused(writer, "update_question", survey_id=sid, **bad)
+    structure = writer.data("get_survey", survey_id=sid)
+    questions = {q["code"]: q for g in structure["groups"] for q in g["questions"]}
+    assert structure["title"] == "Lunch survey" and structure["description"] == "Short" and structure["groups"][1]["name"] == "More", structure
+    assert questions["CITY"]["text"] == "Where?" and questions["CITY"]["help"] == "Pick one" and not questions["CITY"]["mandatory"] and [o["text"] for o in questions["CITY"]["answer_options"]] == ["Warsaw", "Munich", "Paris"], questions["CITY"]
+    assert questions["C1"]["condition"] == 'CITY.NAOK == "A3"' and len(questions["TOOLS"]["subquestions"]) == 3
+
+    # Work of people is kept, other surveys stay closed
+    assert "formatting" in refused(writer, "update_question", survey_id=formatted, code="CITY", text="Plain")
+    writer.data("update_question", survey_id=formatted, code="AGE", text="Your age")
+    for client, target in ((writer, foreign), (other, sid), (other, formatted)):
+        for tool, extra in (("update_survey", dict(title="x")), ("add_group", dict(name="x")), ("update_question", dict(code="AGE", text="x"))):
+            assert "not available" in refused(client, tool, survey_id=target, **extra)
+    alien = other.data("create_survey", title="Second", language="pl")["survey_id"]
+    assert [s["survey_id"] for s in other.data("list_surveys")["surveys"]] == [alien]
+    foreign_group = other.data("add_group", survey_id=alien, name="x")["group_id"]
+    refused(writer, "add_question", survey_id=sid, group_id=foreign_group, code="Z1", type="short_text", text="x")
+    refused(writer, "update_group", survey_id=sid, group_id=foreign_group, name="x")
+
+    # A person activates the draft; it works, and the tools can no longer change it
+    assert rpc("activate_survey", key, sid)["status"] == "OK"
+    page = urllib.request.urlopen(f"{base}/index.php/{sid}?lang=en&newtest=Y", timeout=60).read().decode()
+    assert "Lunch survey" in page and "<script>alert(1)" not in page, page[:500]
+    fields = {(f.get("title"), str(f.get("aid") or "")): n for n, f in rpc("get_fieldmap", key, sid).items()}
+    assert str(rpc("add_response", key, sid, {fields[("CITY", "")]: "A3", fields[("AGAIN", "")]: "N"})).isdigit()
+    stats = {s["key"]: s for s in writer.data("get_question_statistics", survey_id=sid, question_codes=["CITY"])["statistics"]}
+    assert next(o for o in stats["CITY"]["options"] if o["code"] == "A3")["count"] == 1, stats
+    for tool, extra in (("update_survey", dict(title="x")), ("add_group", dict(name="x")), ("update_group", dict(group_id=group, name="x")), ("add_question", dict(group_id=group, code="Z1", type="date", text="x")),
+                        ("update_question", dict(code="AGE", text="x"))):
+        assert "is active" in refused(writer, tool, survey_id=sid, **extra)
+
+    # Log and daily limit
+    log = panel(base, "changes", env)["rows"]
+    assert len(log) >= 30 and sum("Survey created" in row for row in log) == 2 and any("writer 2" in row and "Second" in row for row in log), log
+    with ThreadPoolExecutor(4) as pool:
+        parallel = [r["survey_id"] for r in pool.map(lambda i: other.data("create_survey", title=f"Draft {i}", language="en"), range(12))]
+    assert {s["survey_id"] for s in other.data("list_surveys")["surveys"]} == {alien, *parallel}
+    for i in range(7):
+        other.data("create_survey", title=f"More {i}", language="en")
+    assert "24 hours" in refused(other, "create_survey", title="Too many", language="en")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--tree", required=True, type=Path)
     parser.add_argument("--engine", required=True, choices=["mariadb", "postgres"])
     parser.add_argument("--php", default="php")
+    parser.add_argument("--previous", type=Path, help="ZIP of an older version to install first and then update")
     parser.add_argument("--hold", action="store_true", help="after the checks keep the server running until Enter")
     options = parser.parse_args()
     package, = (ROOT / "dist").glob("LimeControlMcp-*.zip")
@@ -235,23 +361,42 @@ def main():
             sock.bind(("127.0.0.1", 0))
             base = f"http://127.0.0.1:{sock.getsockname()[1]}"
         with open(work / "server.log", "wb") as log:
-            server = subprocess.Popen([options.php, "-d", "memory_limit=768M", "-S", base[7:], "-t", str(tree)], cwd=tree, env=env, stdout=log, stderr=log)
+            # One worker would let a single slow request block the browser.
+            server = subprocess.Popen([options.php, "-d", "memory_limit=768M", "-S", base[7:], "-t", str(tree)], cwd=tree, env={**env, "PHP_CLI_SERVER_WORKERS": "4"}, stdout=log, stderr=log, start_new_session=True)
         for _ in range(100):
             try:
                 urllib.request.urlopen(base + "/index.php/admin", timeout=20).close()
                 break
             except OSError:
                 time.sleep(.2)
-        panel(base, "install", env)
+        old = None
+        if options.previous:
+            panel(base, "install", env, {"file": str(options.previous.resolve())})
+            sid = import_one(base)
+            old = panel(base, "create", env, {"tokens": [dict(name="old", level=1, surveys=[sid], minimum=5)]})
+        panel(base, "install", env, {"update": bool(old)})
+        if old:
+            client = Mcp(old["endpoint"], old["old"])
+            for _ in range(2):  # before and after the token page has added the new column
+                assert [s["survey_id"] for s in client.data("list_surveys")["surveys"]] == [sid]
+                assert client.call("create_survey", title="x", language="en")["code"] == -32602
+                panel(base, "changes", env)
         check(base, env)
+        check_drafts(base, env)
         version = re.search(r"versionnumber'\] = '([^']+)", (tree / "application/config/version.php").read_text())[1]
         print(f"PASSED LimeSurvey {version}, {options.engine}, {package.name}")
         if options.hold:
             print(base, ADMIN, PASSWORD, flush=True)
             sys.stdin.readline()
+    except Exception:
+        if server:
+            print("Server log:", *(work / "server.log").read_text(errors="replace").splitlines()[-8:], sep="\n")
+        for log in (work / "app/tmp/runtime").glob("*.log"):
+            print(log.name, *[line for line in log.read_text(errors="replace").splitlines() if "[error]" in line or "MCP" in line][-10:], sep="\n")
+        raise
     finally:
         if server:
-            server.terminate()
+            os.killpg(server.pid, signal.SIGTERM)
             server.wait(timeout=10)
         if drop:
             drop()

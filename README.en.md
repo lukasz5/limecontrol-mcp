@@ -2,17 +2,17 @@
 
 [Polski](README.md) · [Deutsch](README.de.md)
 
-A free plugin that adds a read-only [MCP](https://modelcontextprotocol.io/) (Model Context Protocol) server to LimeSurvey Community Edition. AI assistants and agents, including internal ones, can read survey structure, statistics and, if you allow it, single responses.
+A free plugin that adds an [MCP](https://modelcontextprotocol.io/) (Model Context Protocol) server to LimeSurvey Community Edition. AI assistants and agents, including internal ones, can read survey structure, statistics and, if you allow it, single responses. With a separate consent they can also prepare a draft survey.
 
 - **No administrator password.** Each AI system gets its own token, limited to the surveys you tick. Tokens expire and can be revoked.
-- **Read-only.** There is no tool that changes, sends or deletes anything.
+- **Read-only by default.** With a consent stored in the token, the AI can create and edit inactive surveys. No tool activates a survey, sends invitations or deletes anything.
 - **Nothing extra to run.** The server is a plugin: no Node.js, Python or Docker. RemoteControl can stay off.
 
-Version 0.1.0 is an early release. It passed automated tests on clean LimeSurvey 6.15.12 and 7.10.0 with MariaDB and PostgreSQL (PHP 8.3). It has not been used in production yet.
+Version 0.2.0 is an early release. It passed automated tests on clean LimeSurvey 6.15.12 and 7.10.0 with MariaDB and PostgreSQL (PHP 8.3). It has not been used in production yet.
 
 ## Installation
 
-1. Download `LimeControlMcp-0.1.0.zip` from [limecontrol.eu](https://limecontrol.eu/en/plugins.html#LimeControlMcp) or from the [releases](https://github.com/lukasz5/limecontrol-mcp/releases). Do not unpack it.
+1. Download `LimeControlMcp-0.2.0.zip` from [limecontrol.eu](https://limecontrol.eu/en/plugins.html#LimeControlMcp) or from the [releases](https://github.com/lukasz5/limecontrol-mcp/releases). Do not unpack it.
 2. In LimeSurvey open *Configuration → Plugins → Upload & install*, then activate **LimeControlMcp**.
 3. Open the plugin settings and click *Manage access tokens* (super administrators only).
 4. Create a token: choose the surveys, the access level and the expiry. Copy the token, because it is shown only once.
@@ -31,6 +31,18 @@ Requires LimeSurvey CE 6.15+ or 7.10+. Use HTTPS.
 Never returned at any level: participant codes, IP addresses, referrer URLs, uploaded files and encrypted questions.
 
 Statistics of a question are withheld below a minimum number of answers (5 by default). This lowers the risk of recognising a person but **does not make data anonymous**: a single option may still have one answer, and the range of a number shows its extreme values.
+
+## Draft surveys
+
+Tick *Allow creating and editing drafts* in the token. The AI system then gets six more tools: `create_survey`, `update_survey`, `add_group`, `update_group`, `add_question` and `update_question`.
+
+- They work only on inactive surveys: those created with the token and those ticked in it. A person reviews and activates the draft in LimeSurvey.
+- The administrator who created the token owns the new survey.
+- Texts are stored as plain text. HTML, scripts, placeholders and expressions in `{}` are not accepted as code. The tools do not overwrite text that was formatted in LimeSurvey.
+- There are 18 question types, including lists, multiple choice, arrays, ranking, numbers, dates and texts. A question can depend on the answer to an earlier choice question.
+- Deleting, reordering, changing the type or code of a question and adding languages stay in LimeSurvey.
+- A token with drafts cannot have the level *Single responses with texts*, so that an instruction typed by a respondent cannot lead to a changed survey.
+- One token can create up to 20 surveys in 24 hours. The token page shows the last 50 changes.
 
 ## Connecting a client
 
@@ -70,7 +82,7 @@ The data is in `result.structuredContent`.
 
 ## Limits of this version
 
-- Read-only; it does not create surveys. For writing use [RemoteControl 2](https://www.limesurvey.org/manual/RemoteControl_2_API).
+- Writing covers drafts only. For activation, participants and invitations use LimeSurvey or [RemoteControl 2](https://www.limesurvey.org/manual/RemoteControl_2_API).
 - Only active surveys have responses to read. Archived response tables are not available.
 - Statistics cover completed responses, without filters or cross-tables.
 - 120 requests per minute per token, up to 100 responses per request, texts cut at 2000 characters.
@@ -78,7 +90,9 @@ The data is in `result.structuredContent`.
 
 If every request returns 401, the web server may be dropping the `Authorization` header. Send the token in `X-Api-Key` instead.
 
-The plugin creates one table, `limecontrolmcp_tokens`, with token hashes. It does not store questions or answers.
+The plugin creates two tables: `limecontrolmcp_tokens` with token hashes and `limecontrolmcp_log` with the change log (time, token, survey, title or code of the changed item). The log is not deleted automatically. The plugin does not copy respondents' answers.
+
+Updating from 0.1.0: upload the new ZIP the same way as for installation. Existing tokens keep working and still only read.
 
 ## Development
 

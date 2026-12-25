@@ -36,7 +36,7 @@ final class LcmcpAdmin
             throw new CHttpException(403);
         }
         LcmcpTokens::ensure();
-        $view = ['error' => '', 'token' => '', 'form' => ['name' => '', 'level' => LcmcpTokens::STATISTICS, 'surveys' => [], 'minimum' => 5, 'days' => 90]];
+        $view = ['error' => '', 'token' => '', 'form' => ['name' => '', 'level' => LcmcpTokens::STATISTICS, 'surveys' => [], 'minimum' => 5, 'days' => 90, 'drafts' => false]];
         if ($request->requestType === 'POST') {
             $csrf = $request->getPost($request->csrfTokenName);
             if (!is_string($csrf) || !hash_equals((string)$request->csrfToken, $csrf)) {
@@ -57,22 +57,24 @@ final class LcmcpAdmin
         $surveys = $request->getPost('surveys');
         $form = ['name' => is_string($name) ? trim($name) : '', 'level' => (int)$request->getPost('level'),
             'surveys' => is_array($surveys) ? array_values(array_unique(array_map('intval', $surveys))) : [],
-            'minimum' => (int)$request->getPost('minimum'), 'days' => (int)$request->getPost('days')];
+            'minimum' => (int)$request->getPost('minimum'), 'days' => (int)$request->getPost('days'), 'drafts' => $request->getPost('drafts') === '1'];
         $known = array_keys($this->surveys());
         $form['surveys'] = array_values(array_intersect($form['surveys'], $known));
         $error = '';
         if ($form['name'] === '' || mb_strlen($form['name'], 'UTF-8') > 100) {
             $error = 'error.name';
-        } elseif (!$form['surveys']) {
+        } elseif (!$form['surveys'] && !$form['drafts']) {
             $error = 'error.surveys';
         } elseif ($form['level'] < LcmcpTokens::STRUCTURE || $form['level'] > LcmcpTokens::TEXTS || $form['minimum'] < 1 || $form['minimum'] > 1000
             || !in_array($form['days'], self::DAYS, true)) {
             $error = 'error.values';
+        } elseif ($form['drafts'] && $form['level'] === LcmcpTokens::TEXTS) {
+            $error = 'error.drafts';
         }
         if ($error !== '') {
             return ['error' => LcmcpI18n::t($error), 'form' => $form];
         }
-        return ['token' => LcmcpTokens::create($form['name'], $form['level'], $form['surveys'], $form['minimum'], $form['days'], App()->user->id)];
+        return ['token' => LcmcpTokens::create($form['name'], $form['level'], $form['surveys'], $form['minimum'], $form['days'], App()->user->id, $form['drafts'])];
     }
 
     /** All surveys with their titles: [sid => title] */
@@ -92,6 +94,7 @@ final class LcmcpAdmin
         $lang = LcmcpI18n::code(App()->language);
         $surveys = $this->surveys();
         $tokens = LcmcpTokens::all();
+        $changes = LcmcpTokens::changes(50);
         $endpoint = self::endpoint();
         $assets = App()->assetManager->publish(dirname(__DIR__) . '/assets');
         $csrf = CHtml::hiddenField(App()->request->csrfTokenName, App()->request->csrfToken, ['id' => false]);

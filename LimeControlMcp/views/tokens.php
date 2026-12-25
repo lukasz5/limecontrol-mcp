@@ -1,6 +1,6 @@
 <?php
 // SPDX-License-Identifier: GPL-2.0-or-later
-/** @var string $lang @var array $view @var array $surveys @var array $tokens @var string $endpoint @var string $assets @var string $csrf @var string $back @var callable $t */
+/** @var string $lang @var array $view @var array $surveys @var array $tokens @var array $changes @var string $endpoint @var string $assets @var string $csrf @var string $back @var callable $t */
 $date = static function ($time) {
     return $time ? CHtml::tag('time', ['datetime' => gmdate('c', $time)], date('Y-m-d H:i', $time)) : '';
 };
@@ -47,7 +47,7 @@ $form = $view['form'];
 <?php foreach ($tokens as $token): ?>
 <tr>
 <th scope="row"><?= CHtml::encode($token['name']) ?></th>
-<td><?= $t('level.' . $token['level']) ?></td>
+<td><?= $t('level.' . $token['level']) ?><?= $token['drafts'] ? '<br><strong>' . $t('drafts.short') . '</strong>' : '' ?></td>
 <td><?= CHtml::encode(implode(', ', $token['surveys'])) ?></td>
 <td><?= $token['minimum'] ?></td>
 <td><?= $token['expires'] ? $date($token['expires']) . ($token['expires'] <= time() ? ' <strong>' . $t('expired') . '</strong>' : '') : $t('days.0') ?></td>
@@ -71,6 +71,9 @@ $form = $view['form'];
 <label class="choice"><input type="radio" name="level" value="<?= $level ?>"<?= $form['level'] === $level ? ' checked' : '' ?>><span><strong><?= $t('level.' . $level) ?></strong><br><?= $t('level.' . $level . '.hint') ?></span></label>
 <?php endforeach; ?>
 </fieldset>
+<fieldset><legend><?= $t('drafts') ?></legend>
+<label class="choice"><input type="checkbox" name="drafts" value="1"<?= $form['drafts'] ? ' checked' : '' ?>><span><strong><?= $t('drafts.allow') ?></strong><br><?= $t('drafts.hint') ?></span></label>
+</fieldset>
 <fieldset><legend><?= $t('surveys') ?></legend>
 <?php if (!$surveys): ?><p><?= $t('surveys.none') ?></p><?php endif; ?>
 <div class="surveys">
@@ -89,6 +92,19 @@ $form = $view['form'];
 <p class="notice warning"><?= $t('privacy') ?></p>
 <button><?= $t('create') ?></button>
 </form>
+</section>
+
+<section aria-labelledby="changes">
+<h2 id="changes"><?= $t('changes') ?></h2>
+<?php if (!$changes): ?><p><?= $t('changes.none') ?></p><?php else: ?>
+<div class="scroll"><table>
+<thead><tr><th scope="col"><?= $t('changes.when') ?></th><th scope="col"><?= $t('token') ?></th><th scope="col"><?= $t('changes.survey') ?></th><th scope="col"><?= $t('changes.what') ?></th><th scope="col"><?= $t('changes.detail') ?></th></tr></thead>
+<tbody>
+<?php foreach ($changes as $change): ?>
+<tr><td><?= $date((int)$change['at']) ?></td><td><?= CHtml::encode($change['token_name']) ?></td><td><?= (int)$change['sid'] ?></td><td><?= $t('do.' . $change['action']) ?></td><td><?= CHtml::encode($change['detail']) ?></td></tr>
+<?php endforeach; ?>
+</tbody></table></div>
+<?php endif; ?>
 </section>
 </main>
 </body>

@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.2.0] - 2026-12-25
+
+- Optional consent per token to write drafts: `create_survey`, `update_survey`, `add_group`, `update_group`, `add_question`, `update_question`. They work only on inactive surveys. No tool activates a survey, sends invitations or deletes anything.
+- A token with drafts cannot read what respondents typed.
+- The token page lists the last 50 changes made with tokens.
+- `get_survey` returns `group_id`.
+- Tokens created in 0.1.0 keep working and still only read.
+
 ## [0.1.0] - 2026-12-25
 
 First release.

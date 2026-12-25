@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Copyright (C) 2026 LimeControl contributors
 
-/** The read-only tools. Every query is limited to the surveys and the level of one token. */
+/** The reading tools, and the way to the writing ones. Every query is limited to the surveys and the level of one token. */
 final class LcmcpTools
 {
     const MAX_FIELDS = 200;
@@ -43,6 +43,11 @@ final class LcmcpTools
                     'annotations' => ['readOnlyHint' => true, 'destructiveHint' => false, 'idempotentHint' => true, 'openWorldHint' => false]];
             }
         }
+        foreach ($this->token['drafts'] ? LcmcpDrafts::definitions() : [] as [$name, $title, $description, $properties, $required, $overwrites]) {
+            $out[] = ['name' => $name, 'title' => $title, 'description' => $description,
+                'inputSchema' => ['type' => 'object', 'properties' => $properties, 'additionalProperties' => false, 'required' => $required],
+                'annotations' => ['readOnlyHint' => false, 'destructiveHint' => $overwrites, 'idempotentHint' => $overwrites, 'openWorldHint' => false]];
+        }
         return $out;
     }
 
@@ -53,6 +58,9 @@ final class LcmcpTools
                 $unknown = array_diff(array_keys($arguments), array_keys((array)$tool['inputSchema']['properties']));
                 if ($unknown) {
                     throw new LcmcpToolError('Unknown argument: ' . LcmcpFields::cut(implode(', ', $unknown), 200));
+                }
+                if (LcmcpDrafts::has($name)) {
+                    return (new LcmcpDrafts($this->token))->call($name, $arguments);
                 }
                 return $this->{lcfirst(str_replace('_', '', ucwords($name, '_')))}($arguments);
             }
@@ -122,7 +130,7 @@ final class LcmcpTools
             ->where('g.sid=:s', [':s' => $sid])->order('g.group_order, g.gid')->queryAll();
         $out = $this->head($survey, $language) + ['language' => $language, 'groups' => []];
         foreach ($groups as $group) {
-            $out['groups'][] = ['name' => LcmcpFields::plain($group['group_name'], 500), 'description' => LcmcpFields::plain($group['description']),
+            $out['groups'][] = ['group_id' => (int)$group['gid'], 'name' => LcmcpFields::plain($group['group_name'], 500), 'description' => LcmcpFields::plain($group['description']),
                 'questions' => $byGroup[$group['gid']] ?? []];
         }
         return $out;
@@ -181,8 +189,8 @@ final class LcmcpTools
         $survey = $this->survey($arguments);
         $language = $this->language($survey, $arguments);
         $table = $this->table($survey);
-        $after = $this->integer($arguments, 'after_id', 0, 0, PHP_INT_MAX);
-        $limit = $this->integer($arguments, 'limit', 25, 1, self::MAX_RESPONSES);
+        $after = self::integer($arguments, 'after_id', 0, 0, PHP_INT_MAX);
+        $limit = self::integer($arguments, 'limit', 25, 1, self::MAX_RESPONSES);
         $shown = [];
         $omitted = [];
         foreach ($this->fields($survey, $language, $arguments) as $field) {
@@ -225,8 +233,13 @@ final class LcmcpTools
 
     private function survey(array $arguments)
     {
-        $sid = $this->integer($arguments, 'survey_id', null, 1, PHP_INT_MAX);
-        $survey = in_array($sid, $this->token['surveys'], true) ? Survey::model()->findByPk($sid) : null;
+        return self::allowedSurvey($this->token, $arguments);
+    }
+
+    public static function allowedSurvey(array $token, array $arguments)
+    {
+        $sid = self::integer($arguments, 'survey_id', null, 1, PHP_INT_MAX);
+        $survey = in_array($sid, $token['surveys'], true) ? Survey::model()->findByPk($sid) : null;
         if (!$survey) {
             // The same answer for missing and forbidden surveys.
             throw new LcmcpToolError('Survey ' . $sid . ' is not available to this token. Use list_surveys.');
@@ -236,6 +249,11 @@ final class LcmcpTools
 
     private function language($survey, array $arguments)
     {
+        return self::surveyLanguage($survey, $arguments);
+    }
+
+    public static function surveyLanguage($survey, array $arguments)
+    {
         $language = $arguments['language'] ?? $survey->language;
         if (!in_array($language, $survey->allLanguages, true)) {
             throw new LcmcpToolError('This survey has the languages: ' . implode(', ', $survey->allLanguages));
@@ -243,7 +261,7 @@ final class LcmcpTools
         return $language;
     }
 
-    private function integer(array $arguments, $name, $default, $min, $max)
+    public static function integer(array $arguments, $name, $default, $min, $max)
     {
         $value = $arguments[$name] ?? $default;
         if (is_float($value) && floor($value) === $value && abs($value) < 1e15) {

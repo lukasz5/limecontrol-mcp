@@ -8,9 +8,9 @@
         <author>LimeControl contributors</author>
         <authorUrl>https://limecontrol.eu/</authorUrl>
         <supportUrl>https://github.com/lukasz5/limecontrol-mcp/issues</supportUrl>
-        <version>0.1.0</version>
+        <version>0.2.0</version>
         <license>GPL-2.0-or-later</license>
-        <description><![CDATA[Read-only MCP (Model Context Protocol) endpoint for AI assistants and agents: survey structure, statistics and, if you allow it, single responses. Access tokens limited to chosen surveys, no administrator password. Polish, English and German. / Punkt dostępu MCP tylko do odczytu dla asystentów i agentów AI.]]></description>
+        <description><![CDATA[MCP (Model Context Protocol) endpoint for AI assistants and agents: reads survey structure, statistics and, if you allow it, single responses; with a separate consent it also writes draft surveys. Access tokens limited to chosen surveys, no administrator password. Polish, English and German. / Punkt dostępu MCP dla asystentów i agentów AI: odczyt ankiet i, za osobną zgodą, tworzenie szkiców.]]></description>
     </metadata>
     <compatibility>
         <version>6.15</version>

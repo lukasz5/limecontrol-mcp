@@ -6,18 +6,18 @@
 // GNU General Public License as published by the Free Software Foundation; either version 2 of the
 // License, or (at your option) any later version. See the LICENSE file for details.
 
-foreach (['I18n', 'Protocol', 'Fields', 'Stats', 'Tokens', 'Tools', 'Admin'] as $lcmcpFile) {
+foreach (['I18n', 'Protocol', 'Fields', 'Stats', 'Tokens', 'Drafts', 'Tools', 'Admin'] as $lcmcpFile) {
     require_once __DIR__ . '/src/' . $lcmcpFile . '.php';
 }
 unset($lcmcpFile);
 
-/** Read-only MCP endpoint for AI assistants, protected by access tokens limited to chosen surveys. */
+/** MCP endpoint for AI assistants, protected by access tokens limited to chosen surveys. Reads; writes only drafts and only with consent. */
 class LimeControlMcp extends PluginBase
 {
-    const VERSION = '0.1.0';
+    const VERSION = '0.2.0';
 
     protected static $name = 'LimeControlMcp';
-    protected static $description = 'Read-only MCP endpoint for AI assistants and agents.';
+    protected static $description = 'MCP endpoint for AI assistants and agents.';
     protected $storage = 'DbStorage';
     protected $settings = [];
 
