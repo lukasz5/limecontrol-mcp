@@ -26,7 +26,9 @@ async function login(page) {
 }
 async function install(page) {
     const manager = base + '/index.php/admin/pluginmanager/sa', file = input.file || process.env.LCMCP_PACKAGE;
-    await page.goto(manager + '/index');
+    // The page loads notifications in the background. LimeSurvey keeps the upload folder in the session,
+    // so a request still running during the upload could overwrite it.
+    await page.goto(manager + '/index', { waitUntil: 'networkidle' });
     const upload = await page.request.post(manager + '/upload', { multipart: { ...await csrf(page),
         the_file: { name: path.basename(file), mimeType: 'application/zip', buffer: fs.readFileSync(file) } } });
     assert.match(upload.url(), /uploadConfirm/i, 'Upload did not reach the native confirmation page');

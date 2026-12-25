@@ -3,7 +3,7 @@
 """Install the release ZIP on a disposable copy of LimeSurvey and check the MCP endpoint with real responses.
 
   python3 scripts/package.py
-  python3 tests/integration/run.py --tree ~/src/limesurvey-7.10.0 --engine mariadb --php /path/to/php8.3
+  python3 tests/integration/run.py --tree ~/src/limesurvey-7.16.0 --engine mariadb --php /path/to/php8.3
 
 --tree is an unpacked LimeSurvey CE. It is copied, never changed. The runner creates its own database and drops it.
 Database access: LCMCP_MYSQL_DSN, LCMCP_PG_DSN, LCMCP_DB_USER, LCMCP_DB_PASSWORD. Playwright: PLAYWRIGHT=/path/to/module.
